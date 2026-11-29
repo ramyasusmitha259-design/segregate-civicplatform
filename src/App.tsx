@@ -57,6 +57,8 @@ const WORKSPACE_ICONS: Record<WorkspaceType, React.ReactNode> = {
   MUNICIPAL_ADMIN: <Building2 size={16} className="shrink-0" />,
 };
 
+const demoWorkspacesEnabled = import.meta.env.VITE_ENABLE_DEMO_WORKSPACES === 'true';
+
 const DEMO_FALLBACK_ACCESS_PROFILE: MunicipalAccessProfile = {
   userId: 'usr-admin-dewas',
   email: 'nodal.swm@dmcdewas.in',
@@ -187,9 +189,8 @@ export default function App() {
     municipalAccess || DEMO_FALLBACK_ACCESS_PROFILE;
 
   const allowedWorkspaces: WorkspaceType[] =
-    municipalAccess?.isMunicipalStaff && municipalAccess.allowedWorkspaces?.length
-      ? municipalAccess.allowedWorkspaces
-      : WORKSPACE_ORDER;
+    municipalAccess?.allowedWorkspaces ??
+    (demoWorkspacesEnabled ? WORKSPACE_ORDER : ['CITIZEN']);
 
   const effectiveWorkspace: WorkspaceType = allowedWorkspaces.includes(activeWorkspace)
     ? activeWorkspace

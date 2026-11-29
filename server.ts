@@ -36,6 +36,8 @@ import { OperationalWasteCategory } from './src/core/types/operations';
 // Register consistent server-side atomic JSON disk persistence for all Dewas Municipal Pilot services
 // Explicit scope note: single-instance demonstration persistence only, not production cloud storage.
 const municipalDiskStore = new MunicipalDiskStore();
+// Validate the store before services can seed missing domains.
+municipalDiskStore.read('datasets');
 registerMunicipalPersistenceAdapter(municipalDiskStore);
 municipalDataRegistry.reloadFromPersistence();
 municipalAdministration.reloadFromPersistence();

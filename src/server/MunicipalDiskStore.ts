@@ -11,7 +11,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import {
+import type {
   MunicipalPersistenceAdapter,
   MunicipalStoreDomain,
 } from '../core/services/MunicipalPersistenceAdapter';
@@ -54,24 +54,19 @@ export class MunicipalDiskStore implements MunicipalPersistenceAdapter {
   }
 
   private loadDocument(): UnifiedMunicipalDiskDocument | null {
+    let raw: string;
     try {
-      if (!fs.existsSync(this.filePath)) {
-        return null;
-      }
-      const raw = fs.readFileSync(this.filePath, 'utf-8');
-      if (!raw || !raw.trim()) {
-        return null;
-      }
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object' || parsed.schemaVersion !== 1) {
-        console.warn('[MunicipalDiskStore] Unexpected store schema version; ignoring corrupted document.');
-        return null;
-      }
-      return parsed as UnifiedMunicipalDiskDocument;
-    } catch (err) {
-      console.warn('[MunicipalDiskStore] Failed to read disk store:', err);
-      return null;
+      raw = fs.readFileSync(this.filePath, 'utf-8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
     }
+
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || parsed.schemaVersion !== 1) {
+      throw new Error('Unsupported municipal store schema.');
+    }
+    return parsed as UnifiedMunicipalDiskDocument;
   }
 
   private saveDocument(doc: UnifiedMunicipalDiskDocument): void {
@@ -82,7 +77,11 @@ export class MunicipalDiskStore implements MunicipalPersistenceAdapter {
 
     const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`;
     fs.writeFileSync(tmpPath, serialized, { encoding: 'utf-8', mode: 0o600 });
-    fs.renameSync(tmpPath, this.filePath);
+    try {
+      fs.renameSync(tmpPath, this.filePath);
+    } finally {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    }
   }
 
   public read<T>(domain: MunicipalStoreDomain): T | null {
@@ -95,15 +94,11 @@ export class MunicipalDiskStore implements MunicipalPersistenceAdapter {
   public write<T>(domain: MunicipalStoreDomain, payload: T): void {
     const existing = this.loadDocument();
     const doc: UnifiedMunicipalDiskDocument = {
+      ...existing,
       schemaVersion: 1,
       environmentNotice:
         'Competition demonstration server-disk persistence for Dewas Municipal Pilot. Not production cloud storage.',
       updatedAt: new Date().toISOString(),
-      datasets: existing?.datasets,
-      administration: existing?.administration,
-      inspections: existing?.inspections,
-      civicIssues: existing?.civicIssues,
-      civicWorkflows: existing?.civicWorkflows,
       [domain]: payload,
     };
     this.saveDocument(doc);

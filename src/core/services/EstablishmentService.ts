@@ -73,7 +73,9 @@ export class EstablishmentService {
     this.reloadFromPersistence();
   }
 
-  public reloadFromPersistence(): void {
+  private committedState: PersistedEstablishmentState | null = null;
+
+  private restoreState(stored: Partial<PersistedEstablishmentState>): void {
     this.establishments.clear();
     this.handovers.clear();
     this.inspections.clear();
@@ -83,25 +85,28 @@ export class EstablishmentService {
     this.bwgCertificates.clear();
     this.streamInventories.clear();
 
+    const state = structuredClone(stored);
+    (state.establishments || []).forEach((e) => this.establishments.set(e.establishmentId, e));
+    (state.handovers || []).forEach((h) => this.handovers.set(h.handoverId, h));
+    (state.inspections || []).forEach((i) => this.inspections.set(i.inspectionId, i));
+    (state.onSiteProcessing || []).forEach((p) => this.onSiteProcessing.set(p.recordId, p));
+    (state.eprAgreements || []).forEach((a) => this.eprAgreements.set(a.agreementId, a));
+    (state.recyclerTransfers || []).forEach((t) => this.recyclerTransfers.set(t.transferId, t));
+    (state.bwgCertificates || []).forEach((c) => this.bwgCertificates.set(c.certificateId, c));
+    (state.streamInventories || []).forEach((inv) => this.streamInventories.set(inv.inventoryId, inv));
+  }
+
+  public reloadFromPersistence(): void {
     const adapter = getMunicipalPersistenceAdapter();
-    if (adapter) {
-      try {
-        const stored = adapter.read<PersistedEstablishmentState>('establishments');
-        if (stored && typeof stored === 'object') {
-          (stored.establishments || []).forEach((e) => this.establishments.set(e.establishmentId, e));
-          (stored.handovers || []).forEach((h) => this.handovers.set(h.handoverId, h));
-          (stored.inspections || []).forEach((i) => this.inspections.set(i.inspectionId, i));
-          (stored.onSiteProcessing || []).forEach((p) => this.onSiteProcessing.set(p.recordId, p));
-          (stored.eprAgreements || []).forEach((a) => this.eprAgreements.set(a.agreementId, a));
-          (stored.recyclerTransfers || []).forEach((t) => this.recyclerTransfers.set(t.transferId, t));
-          (stored.bwgCertificates || []).forEach((c) => this.bwgCertificates.set(c.certificateId, c));
-          (stored.streamInventories || []).forEach((inv) => this.streamInventories.set(inv.inventoryId, inv));
-          if (this.establishments.size > 0) return;
-        }
-      } catch (err) {
-        console.warn('[EstablishmentService] Failed to read from persistence adapter:', err);
-      }
+    const stored = adapter?.read<PersistedEstablishmentState>('establishments');
+    if (stored) {
+      this.restoreState(stored);
+      this.committedState = stored;
+      return;
     }
+
+    this.restoreState({});
+    this.committedState = null;
 
     // Default Seed Baseline
     INITIAL_DEWAS_ESTABLISHMENTS.forEach((e) => this.establishments.set(e.establishmentId, { ...e }));
@@ -118,19 +123,22 @@ export class EstablishmentService {
   private persist(): void {
     const adapter = getMunicipalPersistenceAdapter();
     if (!adapter) return;
+    const snapshot: PersistedEstablishmentState = structuredClone({
+      establishments: Array.from(this.establishments.values()),
+      handovers: Array.from(this.handovers.values()),
+      inspections: Array.from(this.inspections.values()),
+      onSiteProcessing: Array.from(this.onSiteProcessing.values()),
+      eprAgreements: Array.from(this.eprAgreements.values()),
+      recyclerTransfers: Array.from(this.recyclerTransfers.values()),
+      bwgCertificates: Array.from(this.bwgCertificates.values()),
+      streamInventories: Array.from(this.streamInventories.values()),
+    });
     try {
-      adapter.write<PersistedEstablishmentState>('establishments', {
-        establishments: Array.from(this.establishments.values()),
-        handovers: Array.from(this.handovers.values()),
-        inspections: Array.from(this.inspections.values()),
-        onSiteProcessing: Array.from(this.onSiteProcessing.values()),
-        eprAgreements: Array.from(this.eprAgreements.values()),
-        recyclerTransfers: Array.from(this.recyclerTransfers.values()),
-        bwgCertificates: Array.from(this.bwgCertificates.values()),
-        streamInventories: Array.from(this.streamInventories.values()),
-      });
-    } catch (err) {
-      console.warn('[EstablishmentService] Failed to write to persistence adapter:', err);
+      adapter.write('establishments', snapshot);
+      this.committedState = snapshot;
+    } catch (error) {
+      this.restoreState(this.committedState ?? {});
+      throw error;
     }
   }
 
