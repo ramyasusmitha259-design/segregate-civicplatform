@@ -1,0 +1,219 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile with accessibility and household association",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 128 },
+        "photoURL": { "type": "string", "maxLength": 512 },
+        "preferredLanguage": { "type": "string", "maxLength": 10 },
+        "audioAssistanceEnabled": { "type": "boolean" },
+        "householdId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["member", "household_admin", "org_manager"] },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "Household": {
+      "title": "Household",
+      "description": "Household unit for collective waste sorting and behavior tracking",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "organizationId": { "type": "string", "maxLength": 128 },
+        "jurisdictionId": { "type": "string", "maxLength": 64 },
+        "memberCount": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "name", "createdBy", "createdAt", "updatedAt"]
+    },
+    "WasteActionLog": {
+      "title": "WasteActionLog",
+      "description": "Log of waste sorting actions for behavior change tracking and nudges",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "householdId": { "type": "string", "maxLength": 128 },
+        "streamId": { "type": "string", "enum": ["wet", "dry", "sanitary", "special_care"] },
+        "verified": { "type": "boolean" },
+        "actionClaimed": { "type": "boolean" },
+        "actionVerified": { "type": "boolean" },
+        "confidenceLevel": { "type": "string", "maxLength": 32 },
+        "clarificationRequired": { "type": "boolean" },
+        "userCorrection": { "type": "boolean" },
+        "verificationMethod": { "type": "string", "maxLength": 32 },
+        "jurisdictionId": { "type": "string", "maxLength": 64 },
+        "language": { "type": "string", "maxLength": 10 },
+        "itemDescription": { "type": "string", "maxLength": 200 },
+        "imageUrl": { "type": "string", "maxLength": 512 },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "userId", "householdId", "streamId", "timestamp"]
+    },
+    "SortingRule": {
+      "title": "SortingRule",
+      "description": "Jurisdiction-specific waste segregation rule",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "jurisdictionId": { "type": "string", "maxLength": 64 },
+        "streamId": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "maxLength": 100 },
+        "colorHex": { "type": "string", "maxLength": 7 },
+        "symbolCode": { "type": "string", "maxLength": 32 },
+        "audioPromptKey": { "type": "string", "maxLength": 64 },
+        "acceptedItems": { "type": "string", "maxLength": 500 },
+        "prohibitedItems": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["id", "jurisdictionId", "streamId", "title", "colorHex", "symbolCode"]
+    },
+    "BehaviorNudge": {
+      "title": "BehaviorNudge",
+      "description": "Personalized positive reinforcement or habit nudge",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "householdId": { "type": "string", "maxLength": 128 },
+        "messageKey": { "type": "string", "maxLength": 100 },
+        "audioCueUrl": { "type": "string", "maxLength": 512 },
+        "visualIcon": { "type": "string", "maxLength": 50 },
+        "acknowledged": { "type": "boolean" },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "messageKey", "createdAt"]
+    },
+    "ProductSuggestion": {
+      "title": "ProductSuggestion",
+      "description": "User improvement suggestions and taxonomy feedback",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["missing_item", "confusing_instructions", "feature_request", "accessibility", "other"] },
+        "description": { "type": "string", "maxLength": 250 },
+        "language": { "type": "string", "maxLength": 10 },
+        "timestamp": { "type": "number" },
+        "isGuest": { "type": "boolean" },
+        "userId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "category", "description", "timestamp", "isGuest"]
+    },
+    "TelemetryEvent": {
+      "title": "TelemetryEvent",
+      "description": "Anonymous aggregated telemetry event for application reliability and funnel analytics",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "sessionId": { "type": "string", "maxLength": 64 },
+        "visitorId": { "type": "string", "maxLength": 64 },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "scan_started", "scan_succeeded", "scan_failed", "scan_retake", "scan_abstained",
+            "clarification_opened", "clarification_selected", "clarification_not_sure",
+            "clarification_custom_submitted", "clarification_abandoned",
+            "manual_search_opened", "manual_catalog_selected", "manual_custom_described",
+            "action_claim_submitted", "action_correction_submitted", "user_feedback_submitted",
+            "audio_playback_started", "language_changed", "audio_toggle_changed", "sfx_toggle_changed",
+            "route_navigated", "onboarding_started", "onboarding_completed", "onboarding_skipped",
+            "guest_scan_started_after_onboarding", "sign_in_prompt_shown", "sign_in_started",
+            "household_context_selected", "household_context_skipped",
+            "junior_explorer_started", "junior_explorer_completed", "junior_explorer_exited",
+            "general_suggestion_submitted"
+          ]
+        },
+        "clientTimestamp": { "type": "number" },
+        "durationMs": { "type": "number" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "isGuest": { "type": "boolean" },
+        "metadata": { "type": "object" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "sessionId", "visitorId", "eventType", "clientTimestamp", "isGuest"]
+    },
+    "VerifiedKnowledgeRecord": {
+      "title": "VerifiedKnowledgeRecord",
+      "description": "Human-verified dynamic waste knowledge augmenting SWM 2026 taxonomy",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "reviewStatus": { "type": "string", "enum": ["PENDING_REVIEW", "IN_REVIEW", "APPROVED", "REJECTED", "DEPRECATED"] },
+        "identity": { "type": "object" },
+        "material": { "type": "object" },
+        "classification": { "type": "object" },
+        "handling": { "type": "object" },
+        "availability": { "type": "object" },
+        "provenance": { "type": "object" }
+      },
+      "required": ["id", "reviewStatus", "identity", "material", "classification", "handling", "availability", "provenance"]
+    },
+    "KnowledgeRevision": {
+      "title": "KnowledgeRevision",
+      "description": "Immutable historical revision snapshot for knowledge curation audit trail",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "knowledgeId": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" },
+        "decision": { "type": "string", "enum": ["APPROVED", "REJECTED", "REQUEST_CHANGES", "PENDING", "DEPRECATED"] },
+        "reviewStatus": { "type": "string", "enum": ["PENDING_REVIEW", "IN_REVIEW", "APPROVED", "REJECTED", "DEPRECATED"] },
+        "reviewerUid": { "type": "string", "maxLength": 128 },
+        "reviewerEmail": { "type": "string", "maxLength": 128 },
+        "reviewerRole": { "type": "string", "enum": ["PRODUCT_OWNER", "TAXONOMY_ADMIN", "SWM_EXPERT", "SYSTEM_CURATOR"] },
+        "reviewedAt": { "type": "string" },
+        "reviewNotes": { "type": "string", "maxLength": 500 },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "changeSummary": { "type": "string", "maxLength": 250 },
+        "previousVersion": { "type": "number" },
+        "snapshot": { "type": "object" }
+      },
+      "required": ["id", "knowledgeId", "version", "decision", "reviewStatus", "reviewerUid", "reviewerRole", "reviewedAt", "snapshot"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "User profiles and accessibility preferences"
+    },
+    "/households/{householdId}": {
+      "schema": { "$ref": "Household" },
+      "description": "Household containers for multi-user collaboration"
+    },
+    "/wasteActions/{actionId}": {
+      "schema": { "$ref": "WasteActionLog" },
+      "description": "Auditable log of waste segregation events"
+    },
+    "/sortingRules/{ruleId}": {
+      "schema": { "$ref": "SortingRule" },
+      "description": "Public or jurisdiction sorting guidelines"
+    },
+    "/users/{userId}/nudges/{nudgeId}": {
+      "schema": { "$ref": "BehaviorNudge" },
+      "description": "User personalized behavior change nudges"
+    },
+    "/productSuggestions/{suggestionId}": {
+      "schema": { "$ref": "ProductSuggestion" },
+      "description": "Community user suggestions and taxonomy feedback"
+    },
+    "/telemetryEvents/{eventId}": {
+      "schema": { "$ref": "TelemetryEvent" },
+      "description": "Durable cross-instance telemetry storage for owner analytics"
+    },
+    "/verifiedKnowledge/{itemId}": {
+      "schema": { "$ref": "VerifiedKnowledgeRecord" },
+      "description": "Verified waste knowledge records for resident lookup and progressive learning"
+    },
+    "/verifiedKnowledge/{itemId}/revisions/{revisionId}": {
+      "schema": { "$ref": "KnowledgeRevision" },
+      "description": "Immutable audit trail of human curation and approval decisions"
+    }
+  }
+}

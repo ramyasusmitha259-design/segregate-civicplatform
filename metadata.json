@@ -1,0 +1,11 @@
+{
+  "name": "Segregate",
+  "description": "AI-powered waste segregation and behavior-change platform with accessible, visual-first guidance.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,251 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Common security primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // User Profile Validation
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'preferredLanguage', 'audioAssistanceEnabled', 'householdId', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100
+        && (!('email' in data) || (data.email is string && data.email.size() <= 128))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage.size() <= 10))
+        && (!('audioAssistanceEnabled' in data) || data.audioAssistanceEnabled is bool)
+        && (!('householdId' in data) || (data.householdId is string && data.householdId.size() <= 128))
+        && (!('role' in data) || data.role in ['member', 'household_admin', 'org_manager']);
+    }
+
+    // User collection rules
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false; // Disallow querying broad user lists to protect PII
+
+      allow create: if isOwner(userId)
+        && isValidUserProfile(incoming())
+        && (incoming().createdAt == request.time || incoming().createdAt is timestamp)
+        && (incoming().updatedAt == request.time || incoming().updatedAt is timestamp);
+
+      allow update: if isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && (incoming().updatedAt == request.time || incoming().updatedAt is timestamp)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'preferredLanguage', 'audioAssistanceEnabled', 'householdId', 'updatedAt']);
+
+      allow delete: if false; // Retain profile auditability
+
+      // Personalized nudges subcollection
+      match /nudges/{nudgeId} {
+        allow get: if isOwner(userId) && isValidId(nudgeId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(nudgeId)
+          && incoming().userId == request.auth.uid
+          && (incoming().createdAt == request.time || incoming().createdAt is timestamp);
+
+        allow update: if isOwner(userId)
+          && isValidId(nudgeId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledged']);
+
+        allow delete: if false;
+      }
+    }
+
+    // Household Validation
+    function isValidHousehold(data) {
+      return data.keys().hasAll(['id', 'name', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'createdBy', 'organizationId', 'jurisdictionId', 'memberCount', 'createdAt', 'updatedAt'])
+        && data.id is string && isValidId(data.id)
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.createdBy is string && data.createdBy == request.auth.uid
+        && (!('organizationId' in data) || (data.organizationId is string && data.organizationId.size() <= 128))
+        && (!('jurisdictionId' in data) || (data.jurisdictionId is string && data.jurisdictionId.size() <= 64));
+    }
+
+    // Household collection rules
+    match /households/{householdId} {
+      allow get: if isValidId(householdId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.createdBy == request.auth.uid;
+
+      allow create: if isValidId(householdId)
+        && isSignedIn()
+        && isValidHousehold(incoming())
+        && (incoming().createdAt == request.time || incoming().createdAt is timestamp)
+        && (incoming().updatedAt == request.time || incoming().updatedAt is timestamp);
+
+      allow update: if isValidId(householdId)
+        && isSignedIn()
+        && existing().createdBy == request.auth.uid
+        && isValidHousehold(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && (incoming().updatedAt == request.time || incoming().updatedAt is timestamp)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'jurisdictionId', 'memberCount', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // Waste Action Logs (Auditable log for behavior tracking)
+    function isValidWasteAction(data) {
+      return data.keys().hasAll(['id', 'userId', 'householdId', 'streamId', 'timestamp'])
+        && data.keys().hasOnly(['id', 'userId', 'householdId', 'streamId', 'verified', 'actionClaimed', 'actionVerified', 'confidenceLevel', 'clarificationRequired', 'userCorrection', 'verificationMethod', 'jurisdictionId', 'language', 'itemDescription', 'imageUrl', 'timestamp'])
+        && data.id is string && isValidId(data.id)
+        && data.userId is string && data.userId == request.auth.uid
+        && data.householdId is string && isValidId(data.householdId)
+        && data.streamId is string && data.streamId in ['wet', 'dry', 'sanitary', 'special_care']
+        // INTEGRITY ENFORCEMENT: Ordinary household client cannot self-verify or forge collector audit
+        && (!('verified' in data) || data.verified == false)
+        && (!('actionVerified' in data) || data.actionVerified == false)
+        && (!('verificationMethod' in data) || data.verificationMethod in ['self_claim', 'none'])
+        && (!('actionClaimed' in data) || data.actionClaimed is bool)
+        && (!('clarificationRequired' in data) || data.clarificationRequired is bool)
+        && (!('userCorrection' in data) || data.userCorrection is bool)
+        && (!('confidenceLevel' in data) || (data.confidenceLevel is string && data.confidenceLevel in ['HIGH', 'MEDIUM', 'LOW', 'UNKNOWN_ABSTAIN']))
+        && (!('jurisdictionId' in data) || (data.jurisdictionId is string && data.jurisdictionId.size() <= 64))
+        && (!('language' in data) || (data.language is string && data.language in ['en', 'te', 'hi']))
+        && (!('itemDescription' in data) || (data.itemDescription is string && data.itemDescription.size() <= 200))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 512));
+    }
+
+    match /wasteActions/{actionId} {
+      allow get: if isValidId(actionId) && isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isValidId(actionId)
+        && isSignedIn()
+        && isValidWasteAction(incoming())
+        && (incoming().timestamp == request.time || incoming().timestamp is timestamp);
+
+      allow update: if false; // Immutable log entries
+      allow delete: if false; // Retain behavior history
+    }
+
+    // Sorting Rules (Public/read-only jurisdiction schemas)
+    match /sortingRules/{ruleId} {
+      allow get: if isValidId(ruleId);
+      allow list: if true; // Public waste categorization rules
+      allow write: if false; // Managed via admin/backend system only
+    }
+
+    // Product Suggestions (Durable cross-instance storage for community feedback)
+    function isValidProductSuggestion(data) {
+      return data.keys().hasAll(['id', 'category', 'description', 'timestamp', 'isGuest'])
+        && data.keys().hasOnly(['id', 'category', 'description', 'language', 'timestamp', 'isGuest', 'userId'])
+        && data.id is string && isValidId(data.id)
+        && data.category is string && data.category in ['missing_item', 'confusing_instructions', 'feature_request', 'accessibility', 'other']
+        && data.description is string && data.description.size() > 0 && data.description.size() <= 250
+        && (!('language' in data) || (data.language is string && data.language in ['en', 'te', 'hi']))
+        && data.timestamp is number && data.timestamp > 1700000000000
+        && data.isGuest is bool
+        && (!('userId' in data) || (isSignedIn() && data.userId == request.auth.uid));
+    }
+
+    match /productSuggestions/{suggestionId} {
+      // Strictly restricted to authorized product owner
+      allow get: if isSignedIn() && request.auth.token.email.lower() == 'ramyasusmitha.259@gmail.com';
+      allow list: if isSignedIn() && request.auth.token.email.lower() == 'ramyasusmitha.259@gmail.com';
+      allow create: if isValidId(suggestionId) && isValidProductSuggestion(incoming());
+      allow update: if false; // Immutable
+      allow delete: if false;
+    }
+
+    // Telemetry Events Metadata Allowlist & Validation (Zero PII, Zero Raw Images, Strict Enums)
+    function isValidTelemetryMetadata(meta) {
+      return meta.keys().hasOnly([
+        'streamId', 'detectedItem', 'material', 'confidenceScore', 'confidenceLevel',
+        'clarificationRequired', 'clarificationOptionId', 'isSpecialCareCandidate',
+        'language', 'previousLanguage', 'route', 'audioPromptId', 'errorReason',
+        'userCorrection', 'rating', 'feedbackReason', 'feedbackNote',
+        'searchQueryLength', 'collectionContext', 'onboardingStep', 'authProvider',
+        'completedQuestions', 'suggestionCategory', 'suggestionLength'
+      ])
+      && (!('streamId' in meta) || meta.streamId in ['wet', 'dry', 'sanitary', 'special_care'])
+      && (!('detectedItem' in meta) || (meta.detectedItem is string && meta.detectedItem.size() <= 100))
+      && (!('material' in meta) || (meta.material is string && meta.material.size() <= 100))
+      && (!('confidenceScore' in meta) || (meta.confidenceScore is number && meta.confidenceScore >= 0 && meta.confidenceScore <= 1))
+      && (!('confidenceLevel' in meta) || meta.confidenceLevel in ['HIGH', 'MEDIUM', 'LOW', 'UNKNOWN_ABSTAIN'])
+      && (!('clarificationRequired' in meta) || meta.clarificationRequired is bool)
+      && (!('clarificationOptionId' in meta) || (meta.clarificationOptionId is string && meta.clarificationOptionId.size() <= 64))
+      && (!('isSpecialCareCandidate' in meta) || meta.isSpecialCareCandidate is bool)
+      && (!('language' in meta) || meta.language in ['en', 'te', 'hi'])
+      && (!('previousLanguage' in meta) || meta.previousLanguage in ['en', 'te', 'hi'])
+      && (!('route' in meta) || (meta.route is string && meta.route.size() <= 32))
+      && (!('audioPromptId' in meta) || (meta.audioPromptId is string && meta.audioPromptId.size() <= 64))
+      && (!('errorReason' in meta) || (meta.errorReason is string && meta.errorReason.size() <= 100))
+      && (!('userCorrection' in meta) || meta.userCorrection is bool)
+      && (!('rating' in meta) || meta.rating in ['accurate', 'inaccurate', 'unclear'])
+      && (!('feedbackReason' in meta) || (meta.feedbackReason is string && meta.feedbackReason.size() <= 64))
+      && (!('feedbackNote' in meta) || (meta.feedbackNote is string && meta.feedbackNote.size() <= 200))
+      && (!('searchQueryLength' in meta) || (meta.searchQueryLength is number && meta.searchQueryLength >= 0 && meta.searchQueryLength <= 1000))
+      && (!('collectionContext' in meta) || (meta.collectionContext is string && meta.collectionContext.size() <= 64))
+      && (!('onboardingStep' in meta) || (meta.onboardingStep is string ? meta.onboardingStep.size() <= 32 : (meta.onboardingStep is number && meta.onboardingStep >= 0 && meta.onboardingStep <= 20)))
+      && (!('authProvider' in meta) || (meta.authProvider is string && meta.authProvider.size() <= 32))
+      && (!('completedQuestions' in meta) || (meta.completedQuestions is number && meta.completedQuestions >= 0 && meta.completedQuestions <= 100))
+      && (!('suggestionCategory' in meta) || meta.suggestionCategory in ['missing_item', 'confusing_instructions', 'feature_request', 'accessibility', 'other'])
+      && (!('suggestionLength' in meta) || (meta.suggestionLength is number && meta.suggestionLength >= 0 && meta.suggestionLength <= 500));
+    }
+
+    // Telemetry Events (Durable cross-instance storage for reliability and funnel analytics)
+    function isValidTelemetryEvent(data) {
+      return data.keys().hasAll(['id', 'sessionId', 'visitorId', 'eventType', 'clientTimestamp', 'isGuest'])
+        && data.keys().hasOnly(['id', 'sessionId', 'visitorId', 'eventType', 'clientTimestamp', 'durationMs', 'userId', 'isGuest', 'metadata', 'timestamp'])
+        && data.id is string && isValidId(data.id)
+        && data.sessionId is string && data.sessionId.size() > 0 && data.sessionId.size() <= 64
+        && data.visitorId is string && data.visitorId.size() > 0 && data.visitorId.size() <= 64
+        && data.eventType is string && data.eventType in [
+          'scan_started', 'scan_succeeded', 'scan_failed', 'scan_retake', 'scan_abstained',
+          'clarification_opened', 'clarification_selected', 'clarification_not_sure',
+          'clarification_custom_submitted', 'clarification_abandoned',
+          'manual_search_opened', 'manual_catalog_selected', 'manual_custom_described',
+          'action_claim_submitted', 'action_correction_submitted', 'user_feedback_submitted',
+          'audio_playback_started', 'language_changed', 'audio_toggle_changed', 'sfx_toggle_changed',
+          'route_navigated', 'onboarding_started', 'onboarding_completed', 'onboarding_skipped',
+          'guest_scan_started_after_onboarding', 'sign_in_prompt_shown', 'sign_in_started',
+          'household_context_selected', 'household_context_skipped',
+          'junior_explorer_started', 'junior_explorer_completed', 'junior_explorer_exited',
+          'general_suggestion_submitted'
+        ]
+        && data.clientTimestamp is number && data.clientTimestamp > 1700000000000
+        && (!('durationMs' in data) || (data.durationMs is number && data.durationMs >= 0 && data.durationMs <= 600000))
+        && data.isGuest is bool
+        && (!('userId' in data) || (isSignedIn() && data.userId == request.auth.uid))
+        && (!('metadata' in data) || isValidTelemetryMetadata(data.metadata));
+    }
+
+    match /telemetryEvents/{eventId} {
+      // Strictly restricted to authorized product owner
+      allow get: if isSignedIn() && request.auth.token.email.lower() == 'ramyasusmitha.259@gmail.com';
+      allow list: if isSignedIn() && request.auth.token.email.lower() == 'ramyasusmitha.259@gmail.com';
+      allow create: if isValidId(eventId) && isValidTelemetryEvent(incoming());
+      allow update: if false; // Immutable audit log
+      allow delete: if false;
+    }
+  }
+}

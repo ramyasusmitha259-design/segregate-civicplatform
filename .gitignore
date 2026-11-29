@@ -1,0 +1,25 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+# Firebase credentials
+*-service-account*.json
+serviceAccount*.json
+firebase-adminsdk-*.json
+
+# Local demonstration data
+data/
+*.pem
+*.key
+
+# Dependencies and build output
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log

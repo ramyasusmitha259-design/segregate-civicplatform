@@ -1,0 +1,588 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Common security primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isProductOwner() {
+      return request.auth != null
+        && 'email' in request.auth.token
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() == 'ramyasusmitha.259@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // User Profile Validation
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'preferredLanguage', 'audioAssistanceEnabled', 'householdId', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == request.auth.uid
+        && data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 100
+        && (!('email' in data) || (data.email is string && data.email.size() <= 128))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 512))
+        && (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage.size() <= 10))
+        && (!('audioAssistanceEnabled' in data) || data.audioAssistanceEnabled is bool)
+        && (!('householdId' in data) || (data.householdId is string && data.householdId.size() <= 128))
+        && (!('role' in data) || data.role in ['member', 'household_admin', 'org_manager']);
+    }
+
+    // User collection rules
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false; // Disallow querying broad user lists to protect PII
+
+      allow create: if isOwner(userId)
+        && isValidUserProfile(incoming())
+        && (incoming().createdAt == request.time || incoming().createdAt is timestamp);
+
+      allow update: if isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && (incoming().updatedAt == request.time || incoming().updatedAt is timestamp)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'preferredLanguage', 'audioAssistanceEnabled', 'householdId', 'updatedAt']);
+
+      allow delete: if false; // Retain profile auditability
+
+      // Personalized nudges subcollection
+      match /nudges/{nudgeId} {
+        allow get: if isOwner(userId) && isValidId(nudgeId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId)
+          && isValidId(nudgeId)
+          && incoming().userId == request.auth.uid
+          && (incoming().createdAt == request.time || incoming().createdAt is timestamp);
+
+        allow update: if isOwner(userId)
+          && isValidId(nudgeId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['acknowledged']);
+
+        allow delete: if false;
+      }
+    }
+
+    // Household Validation
+    function isValidHousehold(data) {
+      return data.keys().hasAll(['id', 'name', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'createdBy', 'organizationId', 'jurisdictionId', 'memberCount', 'createdAt', 'updatedAt'])
+        && data.id is string && isValidId(data.id)
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 100
+        && data.createdBy is string && data.createdBy == request.auth.uid
+        && (!('organizationId' in data) || (data.organizationId is string && data.organizationId.size() <= 128))
+        && (!('jurisdictionId' in data) || (data.jurisdictionId is string && data.jurisdictionId.size() <= 64));
+    }
+
+    // Household collection rules
+    match /households/{householdId} {
+      allow get: if isValidId(householdId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.createdBy == request.auth.uid;
+
+      allow create: if isValidId(householdId)
+        && isSignedIn()
+        && isValidHousehold(incoming())
+        && (incoming().createdAt == request.time || incoming().createdAt is timestamp)
+        && (incoming().updatedAt == request.time || incoming().updatedAt is timestamp);
+
+      allow update: if isValidId(householdId)
+        && isSignedIn()
+        && existing().createdBy == request.auth.uid
+        && isValidHousehold(incoming())
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && (incoming().updatedAt == request.time || incoming().updatedAt is timestamp)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'jurisdictionId', 'memberCount', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // Waste Action Logs (Auditable log for behavior tracking)
+    function isValidWasteAction(data) {
+      return data.keys().hasAll(['id', 'userId', 'householdId', 'streamId', 'timestamp'])
+        && data.keys().hasOnly(['id', 'userId', 'householdId', 'streamId', 'verified', 'actionClaimed', 'actionVerified', 'confidenceLevel', 'clarificationRequired', 'userCorrection', 'verificationMethod', 'jurisdictionId', 'language', 'itemDescription', 'imageUrl', 'timestamp'])
+        && data.id is string && isValidId(data.id)
+        && data.userId is string && data.userId == request.auth.uid
+        && data.householdId is string && isValidId(data.householdId)
+        && data.streamId is string && data.streamId in ['wet', 'dry', 'sanitary', 'special_care']
+        // INTEGRITY ENFORCEMENT: Ordinary household client cannot self-verify or forge collector audit
+        && (!('verified' in data) || data.verified == false)
+        && (!('actionVerified' in data) || data.actionVerified == false)
+        && (!('verificationMethod' in data) || data.verificationMethod in ['self_claim', 'none'])
+        && (!('actionClaimed' in data) || data.actionClaimed is bool)
+        && (!('clarificationRequired' in data) || data.clarificationRequired is bool)
+        && (!('userCorrection' in data) || data.userCorrection is bool)
+        && (!('confidenceLevel' in data) || (data.confidenceLevel is string && data.confidenceLevel in ['HIGH', 'MEDIUM', 'LOW', 'UNKNOWN_ABSTAIN']))
+        && (!('jurisdictionId' in data) || (data.jurisdictionId is string && data.jurisdictionId.size() <= 64))
+        && (!('language' in data) || (data.language is string && data.language in ['en', 'te', 'hi']))
+        && (!('itemDescription' in data) || (data.itemDescription is string && data.itemDescription.size() <= 200))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 512));
+    }
+
+    match /wasteActions/{actionId} {
+      allow get: if isValidId(actionId) && isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isValidId(actionId)
+        && isSignedIn()
+        && isValidWasteAction(incoming())
+        && (incoming().timestamp == request.time || incoming().timestamp is timestamp);
+
+      allow update: if false; // Immutable log entries
+      allow delete: if false; // Retain behavior history
+    }
+
+    // Sorting Rules (Public/read-only jurisdiction schemas)
+    match /sortingRules/{ruleId} {
+      allow get: if isValidId(ruleId);
+      allow list: if true; // Public waste categorization rules
+      allow write: if false; // Managed via admin/backend system only
+    }
+
+    // Product Suggestions (Durable cross-instance storage for community feedback)
+    function isValidProductSuggestion(data) {
+      return data.keys().hasAll(['id', 'category', 'description', 'timestamp', 'isGuest'])
+        && data.keys().hasOnly(['id', 'category', 'description', 'language', 'timestamp', 'isGuest', 'userId'])
+        && data.id is string && isValidId(data.id)
+        && data.category is string && data.category in ['missing_item', 'confusing_instructions', 'feature_request', 'accessibility', 'other']
+        && data.description is string && data.description.size() > 0 && data.description.size() <= 250
+        && (!('language' in data) || (data.language is string && data.language in ['en', 'te', 'hi']))
+        && data.timestamp is number && data.timestamp > 1700000000000
+        && data.isGuest is bool
+        && (!('userId' in data) || (isSignedIn() && data.userId == request.auth.uid));
+    }
+
+    match /productSuggestions/{suggestionId} {
+      // Strictly restricted to authorized product owner
+      allow get: if isProductOwner();
+      allow list: if isProductOwner();
+      allow create: if isValidId(suggestionId) && isValidProductSuggestion(incoming());
+      allow update: if false; // Immutable
+      allow delete: if false;
+    }
+
+    // Telemetry Events Metadata Allowlist & Validation (Zero PII, Zero Raw Images, Strict Enums)
+    function isValidTelemetryMetadata(meta) {
+      return meta.keys().hasOnly([
+        'streamId', 'detectedItem', 'material', 'confidenceScore', 'confidenceLevel',
+        'clarificationRequired', 'clarificationOptionId', 'isSpecialCareCandidate',
+        'language', 'previousLanguage', 'route', 'audioPromptId', 'errorReason',
+        'userCorrection', 'rating', 'feedbackReason', 'feedbackNote',
+        'searchQueryLength', 'collectionContext', 'onboardingStep', 'authProvider',
+        'completedQuestions', 'suggestionCategory', 'suggestionLength'
+      ])
+      && (!('streamId' in meta) || meta.streamId in ['wet', 'dry', 'sanitary', 'special_care'])
+      && (!('detectedItem' in meta) || (meta.detectedItem is string && meta.detectedItem.size() <= 100))
+      && (!('material' in meta) || (meta.material is string && meta.material.size() <= 100))
+      && (!('confidenceScore' in meta) || (meta.confidenceScore is number && meta.confidenceScore >= 0 && meta.confidenceScore <= 1))
+      && (!('confidenceLevel' in meta) || meta.confidenceLevel in ['HIGH', 'MEDIUM', 'LOW', 'UNKNOWN_ABSTAIN'])
+      && (!('clarificationRequired' in meta) || meta.clarificationRequired is bool)
+      && (!('clarificationOptionId' in meta) || (meta.clarificationOptionId is string && meta.clarificationOptionId.size() <= 64))
+      && (!('isSpecialCareCandidate' in meta) || meta.isSpecialCareCandidate is bool)
+      && (!('language' in meta) || meta.language in ['en', 'te', 'hi'])
+      && (!('previousLanguage' in meta) || meta.previousLanguage in ['en', 'te', 'hi'])
+      && (!('route' in meta) || (meta.route is string && meta.route.size() <= 32))
+      && (!('audioPromptId' in meta) || (meta.audioPromptId is string && meta.audioPromptId.size() <= 64))
+      && (!('errorReason' in meta) || (meta.errorReason is string && meta.errorReason.size() <= 100))
+      && (!('userCorrection' in meta) || meta.userCorrection is bool)
+      && (!('rating' in meta) || meta.rating in ['accurate', 'inaccurate', 'unclear'])
+      && (!('feedbackReason' in meta) || (meta.feedbackReason is string && meta.feedbackReason.size() <= 64))
+      && (!('feedbackNote' in meta) || (meta.feedbackNote is string && meta.feedbackNote.size() <= 200))
+      && (!('searchQueryLength' in meta) || (meta.searchQueryLength is number && meta.searchQueryLength >= 0 && meta.searchQueryLength <= 1000))
+      && (!('collectionContext' in meta) || (meta.collectionContext is string && meta.collectionContext.size() <= 64))
+      && (!('onboardingStep' in meta) || (meta.onboardingStep is string ? meta.onboardingStep.size() <= 32 : (meta.onboardingStep is number && meta.onboardingStep >= 0 && meta.onboardingStep <= 20)))
+      && (!('authProvider' in meta) || (meta.authProvider is string && meta.authProvider.size() <= 32))
+      && (!('completedQuestions' in meta) || (meta.completedQuestions is number && meta.completedQuestions >= 0 && meta.completedQuestions <= 100))
+      && (!('suggestionCategory' in meta) || meta.suggestionCategory in ['missing_item', 'confusing_instructions', 'feature_request', 'accessibility', 'other'])
+      && (!('suggestionLength' in meta) || (meta.suggestionLength is number && meta.suggestionLength >= 0 && meta.suggestionLength <= 500));
+    }
+
+    // Telemetry Events (Durable cross-instance storage for reliability and funnel analytics)
+    function isValidTelemetryEvent(data) {
+      return data.keys().hasAll(['id', 'sessionId', 'visitorId', 'eventType', 'clientTimestamp', 'isGuest'])
+        && data.keys().hasOnly(['id', 'sessionId', 'visitorId', 'eventType', 'clientTimestamp', 'durationMs', 'userId', 'isGuest', 'metadata', 'timestamp'])
+        && data.id is string && isValidId(data.id)
+        && data.sessionId is string && data.sessionId.size() > 0 && data.sessionId.size() <= 64
+        && data.visitorId is string && data.visitorId.size() > 0 && data.visitorId.size() <= 64
+        && data.eventType is string && data.eventType in [
+          'scan_started', 'scan_succeeded', 'scan_failed', 'scan_retake', 'scan_abstained',
+          'clarification_opened', 'clarification_selected', 'clarification_not_sure',
+          'clarification_custom_submitted', 'clarification_abandoned',
+          'manual_search_opened', 'manual_catalog_selected', 'manual_custom_described',
+          'action_claim_submitted', 'action_correction_submitted', 'user_feedback_submitted',
+          'audio_playback_started', 'language_changed', 'audio_toggle_changed', 'sfx_toggle_changed',
+          'route_navigated', 'onboarding_started', 'onboarding_completed', 'onboarding_skipped',
+          'guest_scan_started_after_onboarding', 'sign_in_prompt_shown', 'sign_in_started',
+          'household_context_selected', 'household_context_skipped',
+          'junior_explorer_started', 'junior_explorer_completed', 'junior_explorer_exited',
+          'general_suggestion_submitted'
+        ]
+        && data.clientTimestamp is number && data.clientTimestamp > 1700000000000
+        && (!('durationMs' in data) || (data.durationMs is number && data.durationMs >= 0 && data.durationMs <= 600000))
+        && data.isGuest is bool
+        && (!('userId' in data) || (isSignedIn() && data.userId == request.auth.uid))
+        && (!('metadata' in data) || isValidTelemetryMetadata(data.metadata));
+    }
+
+    match /telemetryEvents/{eventId} {
+      // Strictly restricted to authorized product owner
+      allow get: if isProductOwner();
+      allow list: if isProductOwner();
+      allow create: if isValidId(eventId) && isValidTelemetryEvent(incoming());
+      allow update: if false; // Immutable audit log
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // PHASE 9: VERIFIED WASTE KNOWLEDGE STORAGE & AUDIT ARCHITECTURE (OPTIMIZED)
+    // =========================================================================
+
+    // Multi-level nested structural validation for verified waste knowledge documents
+    function isValidVerifiedKnowledgeDoc(data) {
+      return data.keys().hasAll(['id', 'reviewStatus', 'identity', 'material', 'classification', 'handling', 'availability', 'provenance'])
+        && data.keys().hasOnly(['id', 'reviewStatus', 'identity', 'material', 'classification', 'handling', 'availability', 'provenance'])
+        && isValidId(data.id)
+        && data.reviewStatus in ['PENDING_REVIEW', 'IN_REVIEW', 'APPROVED', 'REJECTED', 'DEPRECATED']
+        && isValidIdentity(data.identity)
+        && isValidMaterial(data.material)
+        && isValidClassification(data.classification)
+        && isValidHandling(data.handling)
+        && isValidAvailability(data.availability)
+        && isValidProvenance(data.provenance, data.reviewStatus, data.availability);
+    }
+
+    // 1. NESTED IDENTITY VALIDATION
+    function isValidIdentity(identity) {
+      return identity is map
+        && identity.keys().hasAll(['id', 'category', 'canonicalName', 'aliases'])
+        && identity.keys().hasOnly(['id', 'category', 'canonicalName', 'aliases', 'description'])
+        && isValidId(identity.id)
+        && identity.category is string && identity.category.size() > 0 && identity.category.size() <= 64
+        && identity.canonicalName is map
+        && identity.canonicalName.keys().hasAll(['en', 'te', 'hi'])
+        && identity.canonicalName.keys().hasOnly(['en', 'te', 'hi'])
+        && identity.canonicalName.en is string && identity.canonicalName.en.size() > 0 && identity.canonicalName.en.size() <= 150
+        && identity.canonicalName.te is string && identity.canonicalName.te.size() > 0 && identity.canonicalName.te.size() <= 150
+        && identity.canonicalName.hi is string && identity.canonicalName.hi.size() > 0 && identity.canonicalName.hi.size() <= 150
+        && identity.aliases is map
+        && identity.aliases.keys().hasOnly(['en', 'te', 'hi'])
+        && (!('description' in identity) || (identity.description is map && identity.description.keys().hasOnly(['en', 'te', 'hi'])));
+    }
+
+    // 2. NESTED MATERIAL VALIDATION
+    function isValidMaterial(material) {
+      return material is map
+        && material.keys().hasAll(['primaryMaterial', 'secondaryMaterials', 'isCompositeOrMultiLayer', 'possibleConditions'])
+        && material.keys().hasOnly(['primaryMaterial', 'secondaryMaterials', 'isCompositeOrMultiLayer', 'possibleConditions', 'isCombustibleOrRDFCandidate'])
+        && material.primaryMaterial is string && material.primaryMaterial.size() > 0 && material.primaryMaterial.size() <= 100
+        && material.secondaryMaterials is list
+        && material.isCompositeOrMultiLayer is bool
+        && material.possibleConditions is list
+        && material.possibleConditions.size() > 0;
+    }
+
+    // 3. NESTED CLASSIFICATION VALIDATION
+    function isValidClassification(classification) {
+      return classification is map
+        && classification.keys().hasAll(['assignedStream', 'resolutionStatus', 'safetyStatus'])
+        && classification.keys().hasOnly(['assignedStream', 'resolutionStatus', 'safetyStatus', 'safetyCheckNote', 'deterministicRuleId', 'itemSpecificPathway', 'ruleCitation'])
+        && classification.resolutionStatus in ['RESOLVED', 'SUPPORTED_WITH_CLARIFICATION', 'UNRESOLVED_ABSTAIN']
+        && (classification.assignedStream == null || classification.assignedStream in ['wet', 'dry', 'sanitary', 'special_care'])
+        && (classification.resolutionStatus != 'UNRESOLVED_ABSTAIN' || classification.assignedStream == null)
+        && (classification.resolutionStatus != 'RESOLVED' || classification.assignedStream != null)
+        && classification.safetyStatus in ['STANDARD', 'SAFETY_CHECK_REQUIRED']
+        && (!('safetyCheckNote' in classification) || (classification.safetyCheckNote is map && classification.safetyCheckNote.keys().hasOnly(['en', 'te', 'hi'])));
+    }
+
+    // 4. NESTED HANDLING VALIDATION
+    function isValidHandling(handling) {
+      return handling is map
+        && handling.keys().hasAll(['preparationSteps', 'disposalGuidance'])
+        && handling.keys().hasOnly(['preparationSteps', 'disposalGuidance', 'interimHandling'])
+        && handling.preparationSteps is map
+        && handling.preparationSteps.keys().hasOnly(['en', 'te', 'hi'])
+        && handling.disposalGuidance is map
+        && handling.disposalGuidance.keys().hasOnly(['en', 'te', 'hi'])
+        && (!('interimHandling' in handling) || (handling.interimHandling is map && handling.interimHandling.keys().hasOnly(['en', 'te', 'hi'])));
+    }
+
+    // 5. NESTED AVAILABILITY VALIDATION
+    function isValidAvailability(availability) {
+      return availability is map
+        && availability.keys().hasAll(['availabilityStatus', 'isLocalServiceVerified'])
+        && availability.keys().hasOnly(['availabilityStatus', 'isLocalServiceVerified', 'localServiceDetails'])
+        && availability.availabilityStatus in ['RULE_SUPPORTED', 'LOCAL_SERVICE_VERIFIED', 'EVENT_BASED', 'COMMUNITY_COLLECTION', 'AUTHORIZED_TAKEBACK', 'USER_REPORTED', 'UNVERIFIED', 'NOT_FOUND']
+        && availability.isLocalServiceVerified is bool
+        && (availability.availabilityStatus != 'LOCAL_SERVICE_VERIFIED' || isValidLocalService(availability));
+    }
+
+    function isValidLocalService(availability) {
+      return availability.isLocalServiceVerified == true
+        && 'localServiceDetails' in availability
+        && availability.localServiceDetails is map
+        && availability.localServiceDetails.keys().hasAll(['isVerified', 'jurisdictionId', 'providerOrAuthority', 'verifiedFacilityType', 'verifiedAt'])
+        && availability.localServiceDetails.keys().hasOnly(['isVerified', 'jurisdictionId', 'providerOrAuthority', 'verifiedFacilityType', 'verifiedAt', 'verificationEvidence', 'notes'])
+        && availability.localServiceDetails.isVerified == true
+        && availability.localServiceDetails.jurisdictionId is string && availability.localServiceDetails.jurisdictionId.size() > 0 && availability.localServiceDetails.jurisdictionId.size() <= 64
+        && availability.localServiceDetails.providerOrAuthority is string && availability.localServiceDetails.providerOrAuthority.size() > 0 && availability.localServiceDetails.providerOrAuthority.size() <= 128
+        && availability.localServiceDetails.verifiedFacilityType in [
+          'MUNICIPAL_DRY_RESOURCE_CENTER', 'BATTERY_DEPOSIT_KIOSK', 'PHARMACY_TAKEBACK',
+          'AUTHORIZED_E_WASTE_DISMANTLER', 'COMPOST_FACILITY', 'BIOMETHANATION_PLANT',
+          'DOORSTEP_SCHEDULED', 'HAZARDOUS_COLLECTION_CAMP', 'EPR_COLLECTION_POINT'
+        ]
+        && availability.localServiceDetails.verifiedAt is string && availability.localServiceDetails.verifiedAt.size() > 0 && availability.localServiceDetails.verifiedAt.size() <= 64;
+    }
+
+    // 6. NESTED PROVENANCE VALIDATION
+    function isValidProvenance(prov, reviewStatus, availability) {
+      return prov is map
+        && (prov.sourceStatus != 'REQUIRES_VERIFICATION' || reviewStatus != 'APPROVED')
+        && prov.keys().hasAll(['source', 'sourceStatus', 'reviewerUid', 'reviewerRole', 'version', 'createdAt', 'updatedAt'])
+        && prov.keys().hasOnly([
+          'source', 'sourceStatus', 'reviewerUid', 'reviewerId', 'reviewerEmail', 'reviewerRole',
+          'verifiedAt', 'regulatoryCitation', 'regulatorySourceTitle', 'sourceUrl',
+          'originalSuggestionId', 'originalFeedbackCategory', 'submittedByUid', 'submittedByEmail',
+          'rejectionReason', 'version', 'createdAt', 'updatedAt', 'sourceEvidence', 'reviewDecision'
+        ])
+        && prov.source in ['NATIONAL_RULE', 'LOCAL_AUTHORITY', 'AUTHORIZED_PROVIDER', 'VERIFIED_COMMUNITY', 'USER_REPORTED', 'AI_INFERENCE', 'UNKNOWN']
+        && prov.sourceStatus in ['AUTHORITATIVE', 'REQUIRES_VERIFICATION']
+        && prov.reviewerRole in ['PRODUCT_OWNER', 'TAXONOMY_ADMIN', 'SWM_EXPERT', 'SYSTEM_CURATOR']
+        && prov.version is number && prov.version >= 1
+        && prov.reviewerUid == request.auth.uid
+        && (!('submittedByUid' in prov) || (prov.submittedByUid is string && prov.submittedByUid.size() <= 128))
+        && (!('submittedByEmail' in prov) || (prov.submittedByEmail is string && prov.submittedByEmail.size() <= 128))
+        && (!('sourceEvidence' in prov) || isValidSourceEvidence(prov.sourceEvidence))
+        && (reviewStatus != 'APPROVED' || ('reviewDecision' in prov && prov.reviewDecision.decision == 'APPROVED'))
+        && (!('reviewDecision' in prov) || (isValidReviewDecision(prov.reviewDecision) && isDecisionConsistent(reviewStatus, prov.reviewDecision.decision)))
+        && (reviewStatus != 'REJECTED' || hasValidRejectionReason(prov))
+        && hasValidAiEvidence(prov, reviewStatus, availability);
+    }
+
+    function isValidSourceEvidence(se) {
+      return se is map
+        && se.keys().hasOnly([
+          'source', 'sourceStatus', 'regulatoryCitation', 'regulatorySourceTitle', 'sourceUrl',
+          'originalSuggestionId', 'originalFeedbackCategory', 'submittedByUid', 'submittedByEmail',
+          'aiInferenceDetails'
+        ])
+        && (!('submittedByUid' in se) || (se.submittedByUid is string && se.submittedByUid.size() <= 128))
+        && (!('submittedByEmail' in se) || (se.submittedByEmail is string && se.submittedByEmail.size() <= 128));
+    }
+
+    // Helper: Concise status/decision consistency check
+    function isDecisionConsistent(status, decision) {
+      return (status != 'APPROVED' || decision == 'APPROVED')
+        && (decision != 'APPROVED' || status == 'APPROVED')
+        && (status != 'REJECTED' || decision == 'REJECTED')
+        && (decision != 'REJECTED' || status == 'REJECTED');
+    }
+
+    // Helper: Reusable length validation for rejection reasons
+    function isValidReason(s) {
+      return s is string && s.size() >= 5 && s.size() <= 500;
+    }
+
+    // Helper: Validate review decision schema uniformly for knowledge records
+    function isValidReviewDecision(dec) {
+      return dec is map
+        && dec.keys().hasAll(['reviewerUid', 'reviewerRole', 'decision', 'reviewedAt'])
+        && dec.keys().hasOnly(['reviewerUid', 'reviewerEmail', 'reviewerRole', 'decision', 'reviewedAt', 'reviewNotes', 'rejectionReason'])
+        && dec.reviewerUid == request.auth.uid
+        && dec.reviewerRole in ['PRODUCT_OWNER', 'TAXONOMY_ADMIN', 'SWM_EXPERT', 'SYSTEM_CURATOR']
+        && dec.decision in ['APPROVED', 'REJECTED', 'REQUEST_CHANGES', 'PENDING', 'DEPRECATED']
+        && (dec.reviewedAt == request.time || dec.reviewedAt is timestamp || (dec.reviewedAt is string && dec.reviewedAt.size() <= 64))
+        && (!('reviewerEmail' in dec) || (dec.reviewerEmail is string && dec.reviewerEmail.size() <= 128))
+        && (!('reviewNotes' in dec) || (dec.reviewNotes is string && dec.reviewNotes.size() <= 500))
+        && (!('rejectionReason' in dec) || isValidReason(dec.rejectionReason));
+    }
+
+    // Helper: Validate substantive rejection reason
+    function hasValidRejectionReason(prov) {
+      return isValidReason(prov.get('rejectionReason', ''))
+        || ('reviewDecision' in prov && prov.reviewDecision is map && isValidReason(prov.reviewDecision.get('rejectionReason', '')));
+    }
+
+    // Helper: Safe email comparison to prevent null/undefined runtime errors
+    function hasAuthEmail() {
+      return request.auth != null && 'email' in request.auth.token && request.auth.token.email is string;
+    }
+
+    function matchesAuthEmail(email) {
+      return email is string && hasAuthEmail() && request.auth.token.email.lower() == email.lower();
+    }
+
+    // Helper: Prevent self-approval of user-submitted suggestion (Safe email handling + low-cost lookups)
+    function isSelfApproval(prov) {
+      return request.auth != null && (
+        prov.get('submittedByUid', '') == request.auth.uid
+        || ('submittedByEmail' in prov && matchesAuthEmail(prov.submittedByEmail))
+        || ('sourceEvidence' in prov && prov.sourceEvidence is map && (
+          prov.sourceEvidence.get('submittedByUid', '') == request.auth.uid
+          || ('submittedByEmail' in prov.sourceEvidence && matchesAuthEmail(prov.sourceEvidence.submittedByEmail))
+        ))
+      );
+    }
+
+    // Helper: Submitter provenance immutability across updates (Complete sourceEvidence preservation)
+    function isProvenancePreserved(curP, nextP) {
+      return curP.get('submittedByUid', null) == nextP.get('submittedByUid', null)
+        && curP.get('submittedByEmail', null) == nextP.get('submittedByEmail', null)
+        && curP.get('originalSuggestionId', null) == nextP.get('originalSuggestionId', null)
+        && curP.get('sourceEvidence', null) == nextP.get('sourceEvidence', null);
+    }
+
+    // Helper: Validate AI inference approval requirements (Targeted safe lookups)
+    function hasValidAiEvidence(prov, reviewStatus, availability) {
+      return prov.get('source', '') != 'AI_INFERENCE' || reviewStatus != 'APPROVED' || (
+        prov.get('sourceStatus', '') == 'AUTHORITATIVE'
+        && (
+          prov.get('regulatoryCitation', '').size() > 0
+          || (availability.get('isLocalServiceVerified', false) == true && availability.get('availabilityStatus', '') == 'LOCAL_SERVICE_VERIFIED')
+        )
+      );
+    }
+
+    // Helper: Knowledge update validation - optimized parent update path avoiding deep dictionary re-evaluations
+    function isValidKnowledgeUpdate(cur, next) {
+      return next.id == cur.id
+        && next.identity.id == cur.identity.id
+        && next.provenance.version == cur.provenance.version + 1
+        && (cur.reviewStatus != 'DEPRECATED' || next.reviewStatus == 'DEPRECATED')
+        && (next.provenance.sourceStatus != 'REQUIRES_VERIFICATION' || next.reviewStatus != 'APPROVED')
+        && (next.reviewStatus != 'APPROVED' || !isSelfApproval(cur.provenance))
+        && isProvenancePreserved(cur.provenance, next.provenance)
+        && next.keys().hasAll(['id', 'reviewStatus', 'identity', 'material', 'classification', 'handling', 'availability', 'provenance'])
+        && next.keys().hasOnly(['id', 'reviewStatus', 'identity', 'material', 'classification', 'handling', 'availability', 'provenance'])
+        && next.reviewStatus in ['PENDING_REVIEW', 'IN_REVIEW', 'APPROVED', 'REJECTED', 'DEPRECATED']
+        && next.provenance.reviewerUid == request.auth.uid
+        && next.provenance.reviewerRole in ['PRODUCT_OWNER', 'TAXONOMY_ADMIN', 'SWM_EXPERT', 'SYSTEM_CURATOR']
+        && (next.reviewStatus != 'APPROVED' || ('reviewDecision' in next.provenance && next.provenance.reviewDecision.decision == 'APPROVED'))
+        && (!('reviewDecision' in next.provenance) || (isValidReviewDecision(next.provenance.reviewDecision) && isDecisionConsistent(next.reviewStatus, next.provenance.reviewDecision.decision)))
+        && (next.reviewStatus != 'REJECTED' || hasValidRejectionReason(next.provenance))
+        && hasValidAiEvidence(next.provenance, next.reviewStatus, next.availability);
+    }
+
+    // Helper: Targeted review decision validation on revision record
+    function isValidRevisionReviewDecision(dec, decision) {
+      return dec is map
+        && dec.decision == decision
+        && dec.reviewerUid == request.auth.uid
+        && (!('reviewNotes' in dec) || (dec.reviewNotes is string && dec.reviewNotes.size() <= 500))
+        && (!('rejectionReason' in dec) || isValidReason(dec.rejectionReason));
+    }
+
+    // Validation for historical revisions subcollection - optimized revision-create path
+    function isValidKnowledgeRevision(data) {
+      return data.keys().hasAll(['id', 'knowledgeId', 'version', 'decision', 'reviewStatus', 'reviewerUid', 'reviewerRole', 'reviewedAt', 'snapshot'])
+        && data.keys().hasOnly([
+          'id', 'revisionId', 'knowledgeId', 'recordId', 'version', 'decision', 'reviewStatus',
+          'reviewerUid', 'reviewerEmail', 'reviewerRole', 'reviewNotes', 'rejectionReason',
+          'changeSummary', 'previousVersion', 'reviewedAt', 'timestamp', 'snapshot', 'reviewDecision'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.knowledgeId)
+        && data.version is number && data.version >= 1
+        && data.decision in ['APPROVED', 'REJECTED', 'REQUEST_CHANGES', 'PENDING', 'DEPRECATED']
+        && data.reviewStatus in ['PENDING_REVIEW', 'IN_REVIEW', 'APPROVED', 'REJECTED', 'DEPRECATED']
+        && isDecisionConsistent(data.reviewStatus, data.decision)
+        && data.reviewerUid == request.auth.uid
+        && data.reviewerRole in ['PRODUCT_OWNER', 'TAXONOMY_ADMIN', 'SWM_EXPERT', 'SYSTEM_CURATOR']
+        && (!('reviewerEmail' in data) || (data.reviewerEmail is string && data.reviewerEmail.size() <= 128))
+        && (!('reviewNotes' in data) || (data.reviewNotes is string && data.reviewNotes.size() <= 500))
+        && (!('rejectionReason' in data) || isValidReason(data.rejectionReason))
+        && (data.decision != 'REJECTED' || ('rejectionReason' in data && isValidReason(data.rejectionReason)))
+        && data.snapshot is map
+        && (!('reviewDecision' in data) || isValidRevisionReviewDecision(data.reviewDecision, data.decision));
+    }
+
+    // Helper: Atomic coupling between revision and parent record in transaction
+    function matchesParentKnowledge(rev, parent) {
+      return parent is map
+        && 'provenance' in parent
+        && parent.provenance is map
+        && rev.version == parent.provenance.get('version', -1)
+        && rev.reviewStatus == parent.get('reviewStatus', '')
+        && rev.reviewerUid == parent.provenance.get('reviewerUid', '')
+        && (!('reviewDecision' in parent.provenance) || (
+          parent.provenance.reviewDecision is map
+          && parent.provenance.reviewDecision.get('decision', '') == rev.decision
+        ));
+    }
+
+    // Helper: Revision creation encapsulation to eliminate repeated lookups
+    function isValidRevisionCreate(rev, revisionId, parentId) {
+      return rev.id == revisionId
+        && rev.knowledgeId == parentId
+        && isValidKnowledgeRevision(rev)
+        && existsAfter(/databases/$(database)/documents/verifiedKnowledge/$(parentId))
+        && matchesParentKnowledge(rev, getAfter(/databases/$(database)/documents/verifiedKnowledge/$(parentId)).data);
+    }
+
+    match /verifiedKnowledge/{itemId} {
+      // READ ACCESS:
+      // - Ordinary users & guests can ONLY read records where reviewStatus == 'APPROVED'.
+      // - Product owner can inspect all records (PENDING_REVIEW, IN_REVIEW, REJECTED, DEPRECATED).
+      allow get: if isValidId(itemId) && (resource != null && resource.data.reviewStatus == 'APPROVED' || isProductOwner());
+      allow list: if (resource != null && resource.data.reviewStatus == 'APPROVED') || isProductOwner();
+
+      // CREATE ACCESS:
+      // Strictly restricted to authorized product owner.
+      // Must satisfy strict nested schema validation and have matching document ID.
+      // Self-approval guard on creation: Reviewer cannot create an APPROVED record if they were the suggestion submitter.
+      allow create: if isValidId(itemId)
+        && isProductOwner()
+        && request.resource.data.id == itemId
+        && (request.resource.data.reviewStatus != 'APPROVED' || !isSelfApproval(request.resource.data.provenance))
+        && isValidVerifiedKnowledgeDoc(request.resource.data);
+
+      // UPDATE ACCESS:
+      // Strictly restricted to authorized product owner.
+      // Document ID and identity.id are immutable.
+      // Version strictly incremented by 1 (existing.version + 1).
+      // Submitter provenance immutable. Self-approval blocked. Mandatory rejection reason enforced.
+      // Evaluated via isValidKnowledgeUpdate to bound expression count.
+      allow update: if isValidId(itemId)
+        && isProductOwner()
+        && isValidKnowledgeUpdate(resource.data, request.resource.data);
+
+      // DELETE ACCESS:
+      // Hard deletion is prohibited to protect historical citations and audit trails.
+      allow delete: if false;
+
+      // REVISIONS SUBCOLLECTION (Append-only immutable audit trail)
+      match /revisions/{revisionId} {
+        allow get, list: if isValidId(revisionId) && isProductOwner();
+
+        // Atomic Transaction Enforcement:
+        // Coupled to parent write via single getAfter() call evaluated in isValidRevisionCreate.
+        allow create: if isValidId(revisionId)
+          && isProductOwner()
+          && isValidRevisionCreate(request.resource.data, revisionId, itemId);
+
+        allow update: if false; // Immutable revision snapshot
+        allow delete: if false; // Retain full audit trail
+      }
+    }
+  }
+}
