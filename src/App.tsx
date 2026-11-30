@@ -57,7 +57,7 @@ const WORKSPACE_ICONS: Record<WorkspaceType, React.ReactNode> = {
   MUNICIPAL_ADMIN: <Building2 size={16} className="shrink-0" />,
 };
 
-const demoWorkspacesEnabled = import.meta.env.VITE_ENABLE_DEMO_WORKSPACES === 'true';
+const demoWorkspacesEnabled = import.meta.env?.VITE_ENABLE_DEMO_WORKSPACES === 'true';
 
 const DEMO_FALLBACK_ACCESS_PROFILE: MunicipalAccessProfile = {
   userId: 'usr-admin-dewas',
@@ -435,6 +435,8 @@ export default function App() {
         householdName={householdName}
         isFirebaseConnected={isFirebaseReady}
         contextLabel={workspaceContextLabel}
+        language={selectedLanguage}
+        onLanguageChange={handleSelectLanguage}
       />
 
       {renderWorkspaceSwitcher()}
@@ -477,6 +479,7 @@ export default function App() {
           {effectiveWorkspace === 'WARD_ADMIN' && (
             <WardAdministrationWorkspace
               user={user}
+              language={selectedLanguage}
               accessProfile={activeAccessProfile}
               onOpenDetailedOperationsModal={() => setIsWardOperationsOpen(true)}
               onOpenDetailedIssuesModal={() => setIsIssuesDashboardOpen(true)}
@@ -578,6 +581,7 @@ export default function App() {
           {isIssuesDashboardOpen && (
             <DewasIssuesManagementDashboard
               user={user}
+              language={selectedLanguage}
               onClose={() => setIsIssuesDashboardOpen(false)}
               onOpenDataRegistry={() => {
                 setIsIssuesDashboardOpen(false);

@@ -42,3 +42,9 @@ jobs:
 
       - name: Classification tests
         run: node --import tsx --test tests/server_api_classify.test.ts tests/gemini_failure_and_quota_mocked.test.ts
+
+      - name: Install Chromium for browser tests
+        run: bunx playwright install --with-deps chromium
+
+      - name: Run civic browser and authorization tests
+        run: bun run test:e2e

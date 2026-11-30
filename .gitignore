@@ -23,3 +23,7 @@ dist/
 coverage/
 .DS_Store
 *.log
+
+# Playwright output
+playwright-report/
+test-results/

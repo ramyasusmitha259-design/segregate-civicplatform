@@ -1,5 +1,6 @@
 import React from 'react';
 import { Volume2, VolumeX, ShieldAlert } from 'lucide-react';
+import { SUPPORTED_LANGUAGES, type IndianLanguageCode } from '../../core/types/language';
 import { voiceManager } from '../voice/VoiceFeedbackManager';
 
 interface TopBarProps {
@@ -8,6 +9,8 @@ interface TopBarProps {
   householdName?: string;
   isFirebaseConnected: boolean;
   contextLabel?: string;
+  language?: IndianLanguageCode;
+  onLanguageChange?: (language: IndianLanguageCode) => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -16,6 +19,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   householdName = 'My Household',
   isFirebaseConnected,
   contextLabel,
+  language = 'en',
+  onLanguageChange,
 }) => {
   const handleToggle = () => {
     voiceManager.playCue({ id: 'audio_toggle', name: 'toggle', soundType: 'scan_beep', frequencyHz: audioEnabled ? 400 : 800 });
@@ -43,6 +48,18 @@ export const TopBar: React.FC<TopBarProps> = ({
 
       {/* Zone 3: Primary Actions (Audio Assistant toggle & offline notice) */}
       <div className="flex items-center gap-2 shrink-0">
+        {onLanguageChange && (
+          <select
+            aria-label="Language"
+            value={language}
+            onChange={(event) => onLanguageChange(event.target.value as IndianLanguageCode)}
+            className="min-h-[44px] max-w-[84px] rounded-xl border border-slate-700 bg-slate-800 px-2 text-xs text-white"
+          >
+            {SUPPORTED_LANGUAGES.map((option) => (
+              <option key={option.code} value={option.code} lang={option.bcp47}>{option.nativeLabel}</option>
+            ))}
+          </select>
+        )}
         {!isFirebaseConnected && (
           <div
             title="Firebase unconfigured: operating in local foundation mode"

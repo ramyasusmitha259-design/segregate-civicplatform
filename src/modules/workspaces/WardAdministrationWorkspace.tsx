@@ -15,6 +15,8 @@
  * - Escalations
  */
 
+import { CalendarDateField } from '../../ui/components/CalendarDateField';
+import type { IndianLanguageCode } from '../../core/types/language';
 import React, { useCallback, useEffect, useState } from 'react';
 import { User as FirebaseUser } from 'firebase/auth';
 import {
@@ -77,6 +79,7 @@ type WardAdminNavSection =
 interface WardAdministrationWorkspaceProps {
   user: FirebaseUser | null;
   accessProfile: MunicipalAccessProfile;
+  language?: IndianLanguageCode;
   onOpenDetailedIssuesModal?: () => void;
   onOpenDetailedOperationsModal?: () => void;
 }
@@ -84,9 +87,16 @@ interface WardAdministrationWorkspaceProps {
 export const WardAdministrationWorkspace: React.FC<WardAdministrationWorkspaceProps> = ({
   user,
   accessProfile,
+  language = 'en',
   onOpenDetailedIssuesModal,
   onOpenDetailedOperationsModal,
 }) => {
+  const dates = {
+    en: { start: 'Start date', end: 'End date', deadline: 'Deadline date' },
+    hi: { start: 'शुरू होने की तारीख', end: 'समाप्ति की तारीख', deadline: 'अंतिम तारीख' },
+    te: { start: 'ప్రారంభ తేదీ', end: 'ముగింపు తేదీ', deadline: 'గడువు తేదీ' },
+  }[language];
+
   const [section, setSection] = useState<WardAdminNavSection>('dashboard');
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -159,7 +169,12 @@ export const WardAdministrationWorkspace: React.FC<WardAdministrationWorkspacePr
         ),
         municipalApiClient
           .getIssues(
-            { wardNumber: wardFilter === 'ALL' ? 'ALL' : wardFilter },
+            {
+              municipalityId: accessProfile.municipalityId,
+              wardNumber: wardFilter === 'ALL' ? 'ALL' : wardFilter,
+              startDate: startDate || undefined,
+              endDate: endDate || undefined,
+            },
             user
           )
           .catch(() => ({ issues: [] as MunicipalIssueReport[] })),
@@ -368,6 +383,7 @@ export const WardAdministrationWorkspace: React.FC<WardAdministrationWorkspacePr
                 key={item.id}
                 type="button"
                 onClick={() => setSection(item.id)}
+                aria-current={active ? 'page' : undefined}
                 className={`w-full min-h-[42px] px-3 py-2 rounded-xl text-left text-sm font-medium flex items-center gap-2.5 transition-colors whitespace-nowrap ${
                   active ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
@@ -443,20 +459,8 @@ export const WardAdministrationWorkspace: React.FC<WardAdministrationWorkspacePr
                 </option>
               ))}
             </select>
-            <input
-              type="date"
-              aria-label="Start date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="min-h-[40px] px-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-200 tabular-nums"
-            />
-            <input
-              type="date"
-              aria-label="End date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="min-h-[40px] px-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-200 tabular-nums"
-            />
+            <CalendarDateField label={dates.start} value={startDate} onChange={setStartDate} language={language} />
+            <CalendarDateField label={dates.end} value={endDate} onChange={setEndDate} language={language} />
             <button
               type="button"
               onClick={loadData}
@@ -912,13 +916,12 @@ export const WardAdministrationWorkspace: React.FC<WardAdministrationWorkspacePr
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Deadline Date</label>
-                  <input
-                    type="date"
-                    required
+                  <CalendarDateField
+                    label={dates.deadline}
                     value={newActionDeadline}
-                    onChange={(e) => setNewActionDeadline(e.target.value)}
-                    className="w-full min-h-[40px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white tabular-nums"
+                    onChange={setNewActionDeadline}
+                    language={language}
+                    required
                   />
                 </div>
               </div>

@@ -418,6 +418,7 @@ export const MunicipalAdministrationWorkspace: React.FC<MunicipalAdministrationW
                 key={item.id}
                 type="button"
                 onClick={() => setSection(item.id)}
+                aria-current={active ? 'page' : undefined}
                 className={`w-full min-h-[40px] px-3 py-2 rounded-xl text-left text-xs font-medium flex items-center gap-2.5 transition-colors whitespace-nowrap ${
                   active ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}

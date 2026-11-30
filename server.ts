@@ -114,7 +114,7 @@ interface StoredUserSuggestion {
   userId?: string;
 }
 
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.SEGREGATE_DATA_DIR || path.join(__dirname, 'data');
 const SUGGESTIONS_FILE = path.join(DATA_DIR, 'suggestions.json');
 const TELEMETRY_FILE = path.join(DATA_DIR, 'telemetry.json');
 
@@ -4005,8 +4005,9 @@ async function setupServer() {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Segregate Server] Running on http://0.0.0.0:${PORT} (PID: ${process.pid})`);
+  const host = process.env.APP_HOST || '0.0.0.0';
+  app.listen(PORT, host, () => {
+    console.log(`[Segregate Server] Running on http://${host}:${PORT} (PID: ${process.pid})`);
   });
 }
 

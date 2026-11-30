@@ -3,8 +3,8 @@
  *
  * Verifies:
  * 1. Exact ordered sequence: Citizen -> Establishment -> Worker -> Ward Admin -> Municipal Admin
- * 2. All 5 workspaces exist and are accessible across roles
- * 3. Fallback access profile provides full Dewas access without deadlocks
+ * 2. Workspaces appear in canonical order for authorized roles
+ * 3. Unverified sessions default to Citizen unless demo previews are enabled
  * 4. Desktop (>=1024px) 5-column layout without scrolling
  * 5. Tablet (768px - 1023px) compact responsive flex layout
  * 6. Mobile (320px - 767px) horizontal scroll, hidden scrollbars, right-edge fade & chevron indicator
@@ -126,17 +126,12 @@ async function runNavigationSuite() {
   );
   console.log('  ✓ Root layout enforces overflow-x-clip preventing page-level horizontal overflow');
 
-  // Dimension 7: Cross-Workspace Accessibility
-  console.log('[7/7] Checking Default Fallback Access Profile...');
-  assert.ok(
-    appSource.includes('DEMO_FALLBACK_ACCESS_PROFILE'),
-    'Must define DEMO_FALLBACK_ACCESS_PROFILE to ensure all 5 workspaces are immediately accessible'
-  );
-  assert.ok(
-    appSource.includes('activeAccessProfile'),
-    'All workspaces must receive activeAccessProfile to guarantee complete access'
-  );
-  console.log('  ✓ DEMO_FALLBACK_ACCESS_PROFILE guarantees every workspace is fully accessible');
+  // Dimension 7: Unverified access is limited to the Citizen workspace by default.
+  console.log('[7/7] Checking Default Workspace Access...');
+  assert.deepEqual(getAllowedWorkspacesForRole('CITIZEN'), ['CITIZEN']);
+  assert.ok(appSource.includes("demoWorkspacesEnabled ? WORKSPACE_ORDER : ['CITIZEN']"));
+  assert.ok(appSource.includes('WORKSPACE_ORDER.filter((ws) => allowedWorkspaces.includes(ws))'));
+  console.log('  ✓ Staff tabs require verified access or the explicit demo preview setting');
 
   console.log('\n========================================================================');
   console.log('SUMMARY: ALL 7 RESPONSIVE NAVIGATION DIMENSIONS VERIFIED!');

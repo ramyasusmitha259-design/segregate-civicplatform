@@ -57,9 +57,12 @@ import { FieldInspectionRecord } from '../../../core/types/operations';
 import type { CivicIssueFilters, CivicIssueMetrics } from './CivicIssuesService';
 import { municipalApiClient, MunicipalApiError } from '../../../core/services/MunicipalApiClient';
 import { Button } from '../../../ui/components/Button';
+import { CalendarDateField } from '../../../ui/components/CalendarDateField';
+import type { IndianLanguageCode } from '../../../core/types/language';
 
 interface DewasIssuesManagementDashboardProps {
   user: FirebaseUser | null;
+  language?: IndianLanguageCode;
   onClose: () => void;
   onOpenIntelligence?: () => void;
   onOpenDataRegistry?: () => void;
@@ -69,12 +72,19 @@ interface DewasIssuesManagementDashboardProps {
 
 export const DewasIssuesManagementDashboard: React.FC<DewasIssuesManagementDashboardProps> = ({
   user,
+  language = 'en',
   onClose,
   onOpenIntelligence,
   onOpenDataRegistry,
   onOpenAdministration,
   onOpenOperations,
 }) => {
+  const dateLabels = {
+    en: { from: 'From date', to: 'To date' },
+    hi: { from: 'इस तारीख से', to: 'इस तारीख तक' },
+    te: { from: 'ఈ తేదీ నుండి', to: 'ఈ తేదీ వరకు' },
+  }[language];
+
   // Active Tab: 'overview' | 'register' | 'audit_log'
   const [activeTab, setActiveTab] = useState<'overview' | 'register' | 'audit_log'>('overview');
 
@@ -939,25 +949,8 @@ export const DewasIssuesManagementDashboard: React.FC<DewasIssuesManagementDashb
                         ))}
                       </select>
 
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] text-slate-400 shrink-0">From:</span>
-                        <input
-                          type="date"
-                          value={filterStartDate}
-                          onChange={(e) => setFilterStartDate(e.target.value)}
-                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500"
-                        />
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] text-slate-400 shrink-0">To:</span>
-                        <input
-                          type="date"
-                          value={filterEndDate}
-                          onChange={(e) => setFilterEndDate(e.target.value)}
-                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500"
-                        />
-                      </div>
+                      <CalendarDateField label={dateLabels.from} value={filterStartDate} onChange={setFilterStartDate} language={language} />
+                      <CalendarDateField label={dateLabels.to} value={filterEndDate} onChange={setFilterEndDate} language={language} />
                     </div>
                   </div>
 
@@ -1163,6 +1156,7 @@ export const DewasIssuesManagementDashboard: React.FC<DewasIssuesManagementDashb
                   <button
                     type="button"
                     onClick={() => setSelectedIssue(null)}
+                    aria-label="Close issue details"
                     className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800"
                   >
                     <X size={18} />
@@ -1710,6 +1704,7 @@ export const DewasIssuesManagementDashboard: React.FC<DewasIssuesManagementDashb
                       Allowed Next Status (Current: {selectedIssue.currentStatus}) *
                     </label>
                     <select
+                      aria-label="Allowed next status"
                       value={targetStatus}
                       onChange={(e) => setTargetStatus(e.target.value as CivicIssueStatus)}
                       className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
