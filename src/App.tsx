@@ -10,7 +10,7 @@ import { subscribeToAuthState } from './lib/firebase/auth';
 import { isFirebaseReady } from './lib/firebase/config';
 import { IndianLanguageCode } from './core/types/language';
 import { AiRecognitionOutput, SegregationRecommendation } from './core/types/waste';
-import { WorkspaceType, WORKSPACE_LABELS } from './core/types/municipal';
+import { getDefaultWorkspace, WorkspaceType, WORKSPACE_LABELS } from './core/types/municipal';
 import { municipalApiClient, MunicipalAccessProfile } from './core/services/MunicipalApiClient';
 import { voiceManager } from './ui/voice/VoiceFeedbackManager';
 import { TopBar } from './ui/components/TopBar';
@@ -95,7 +95,10 @@ const DEMO_FALLBACK_ACCESS_PROFILE: MunicipalAccessProfile = {
 export default function App() {
   const [currentRoute, setCurrentRoute] = useState<AppRoute>('home');
   const [user, setUser] = useState<FirebaseUser | null>(null);
-  const [municipalAccess, setMunicipalAccess] = useState<MunicipalAccessProfile | null>(null);
+  const [accessSession, setAccessSession] = useState<{
+    uid: string;
+    profile: MunicipalAccessProfile;
+  } | null>(null);
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceType>('CITIZEN');
 
   // Deep-link legacy Stage 3A-3E operational modals launched from workspaces
@@ -161,7 +164,7 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     if (!user) {
-      setMunicipalAccess(null);
+      setAccessSession(null);
       setActiveWorkspace('CITIZEN');
       return;
     }
@@ -170,13 +173,13 @@ export default function App() {
       .getMyMunicipalAccess(user)
       .then((profile) => {
         if (cancelled) return;
-        setMunicipalAccess(profile);
-        const allowed = profile.allowedWorkspaces || ['CITIZEN'];
-        setActiveWorkspace((prev) => (allowed.includes(prev) ? prev : 'CITIZEN'));
+        setAccessSession({ uid: user.uid, profile });
+        setActiveWorkspace(getDefaultWorkspace(profile.allowedWorkspaces ?? []));
+        setCurrentRoute((route) => (route === 'profile' ? 'home' : route));
       })
       .catch(() => {
         if (cancelled) return;
-        setMunicipalAccess(null);
+        setAccessSession(null);
         setActiveWorkspace('CITIZEN');
       });
 
@@ -184,6 +187,8 @@ export default function App() {
       cancelled = true;
     };
   }, [user]);
+
+  const municipalAccess = accessSession && accessSession.uid === user?.uid ? accessSession.profile : null;
 
   const activeAccessProfile: MunicipalAccessProfile =
     municipalAccess || DEMO_FALLBACK_ACCESS_PROFILE;
@@ -376,7 +381,7 @@ export default function App() {
             aria-label="Workspace Navigation"
             className="flex items-center gap-2 overflow-x-auto no-scrollbar scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden px-1 md:px-0 md:justify-center lg:grid lg:grid-cols-5 lg:gap-2.5 lg:overflow-visible select-none"
           >
-            {WORKSPACE_ORDER.map((ws) => {
+            {WORKSPACE_ORDER.filter((ws) => allowedWorkspaces.includes(ws)).map((ws) => {
               const active = effectiveWorkspace === ws;
               return (
                 <button

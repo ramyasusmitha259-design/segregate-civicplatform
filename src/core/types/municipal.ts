@@ -645,6 +645,16 @@ export function getAllowedWorkspacesForRole(role: MunicipalRole): WorkspaceType[
   });
 }
 
+export function getDefaultWorkspace(allowedWorkspaces: readonly WorkspaceType[]): WorkspaceType {
+  const priority: WorkspaceType[] = [
+    'MUNICIPAL_ADMIN',
+    'WARD_ADMIN',
+    'SANITATION_WORKER',
+    'ESTABLISHMENT',
+  ];
+  return priority.find((workspace) => allowedWorkspaces.includes(workspace)) ?? 'CITIZEN';
+}
+
 export function isMunicipalityWideRole(role: MunicipalRole): boolean {
   return (
     role === 'PLATFORM_OWNER' ||

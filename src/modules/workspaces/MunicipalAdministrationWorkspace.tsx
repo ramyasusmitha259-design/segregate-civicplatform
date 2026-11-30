@@ -196,7 +196,7 @@ export const MunicipalAdministrationWorkspace: React.FC<MunicipalAdministrationW
         municipalApiClient.getAdminAssignments(user),
         municipalApiClient.listWorkerAssignments({ municipalityId: selectedMunicipalityId }, user),
         municipalApiClient.listCorrectiveActions({ municipalityId: selectedMunicipalityId }, user),
-        municipalApiClient.getIssues({}, user).catch(() => ({ issues: [] as MunicipalIssueReport[] })),
+        municipalApiClient.getIssues({ municipalityId: selectedMunicipalityId }, user),
         municipalApiClient.getMunicipalEstablishmentsOverview(selectedMunicipalityId, user).catch(() => null),
       ]);
 

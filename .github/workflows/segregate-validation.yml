@@ -38,7 +38,7 @@ jobs:
         run: bun run build
 
       - name: Municipal persistence and workflow tests
-        run: node --import tsx --test tests/municipal_disk_store.test.ts tests/dewas_civic_issues.test.ts tests/establishment_workspace.test.ts
+        run: node --import tsx --test tests/workspace_landing.test.ts tests/municipal_disk_store.test.ts tests/dewas_civic_issues.test.ts tests/establishment_workspace.test.ts
 
       - name: Classification tests
         run: node --import tsx --test tests/server_api_classify.test.ts tests/gemini_failure_and_quota_mocked.test.ts

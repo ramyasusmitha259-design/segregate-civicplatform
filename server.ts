@@ -2167,8 +2167,11 @@ app.get('/api/municipal/admin/wards', async (req: Request, res: Response): Promi
       return;
     }
 
-    const allWards = municipalAdministration.getAllWards();
-    const scopedWards = allWards.filter((w) => municipalAdministration.canUserAccessWardNumber(auth.email, w.wardNumber));
+    const municipalityId =
+      municipalAdministration.getUserByEmail(auth.email)?.municipalityId || DEFAULT_PILOT_MUNICIPALITY_ID;
+    const scopedWards = municipalAdministration.getAllWards(municipalityId).filter((ward) =>
+      municipalAdministration.canUserAccessWardNumber(auth.email, ward.wardNumber, municipalityId)
+    );
 
     res.status(200).json({
       wards: scopedWards,
